@@ -47,7 +47,9 @@ such enhancements or derivative works thereof, in binary and source code form.
 #define _PEXSI_PSELINV_UNSYM_IMPL_HPP_
 
 #include "pexsi/timer.h"
+#ifdef WITH_SUPERLU_DIST
 #include "pexsi/superlu_dist_interf.hpp"
+#endif
 #include <algorithm>
 #include <random>
 

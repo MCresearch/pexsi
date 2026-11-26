@@ -422,8 +422,9 @@ void PPEXSISymbolicFactorizeRealSymmetricMatrix(
     std::string colPerm;
     switch (options.solver){
       case 0:
+      case 2:
         {
-          //Handle SuperLU ordering options
+          //Handle SuperLU / Native ordering options
           switch (options.ordering){
             case 0:
               colPerm = "PARMETIS";
@@ -582,8 +583,9 @@ void PPEXSISymbolicFactorizeComplexSymmetricMatrix(
     std::string colPerm;
     switch (options.solver){
       case 0:
+      case 2:
         {
-          //Handle SuperLU ordering options
+          //Handle SuperLU / Native ordering options
           switch (options.ordering){
             case 0:
               colPerm = "PARMETIS";

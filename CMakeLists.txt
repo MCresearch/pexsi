@@ -48,6 +48,7 @@ project( PEXSI VERSION 2.0.0 LANGUAGES CXX C Fortran )
 # PEXSI Options
 option( PEXSI_ENABLE_PROFILE    "Enable Performance Profiling"        OFF )
 #option( PEXSI_ENABLE_SYMPACK    "Enable interface to symPACK"         OFF )
+option( PEXSI_ENABLE_SUPERLU    "Enable interface to SuperLU_DIST"    OFF )
 option( PEXSI_ENABLE_OPENMP     "Enable OpenMP Bindings"              OFF )
 option( PEXSI_ENABLE_FORTRAN    "Enable Fortran Bindings"             ON  )
 

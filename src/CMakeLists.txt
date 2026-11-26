@@ -43,12 +43,17 @@
 
 # Compile
 
-set( PEXSI_SRC pdsymbfact.c pzsymbfact.c get_perm_c_parmetis.c 
-               interface.cpp ppexsi.cpp pole.cpp TreeBcast.cpp
-               superlu_dist_internal_complex.cpp 
-               superlu_dist_internal_real.cpp 
+set( PEXSI_SRC interface.cpp ppexsi.cpp pole.cpp TreeBcast.cpp
+               native_ordering.cpp native_solver.cpp
                mpi_interf.cpp lapack.cpp blas.cpp utility.cpp 
                global.cpp timer.cpp getPole.cpp )
+
+if( PEXSI_ENABLE_SUPERLU )
+  list( APPEND PEXSI_SRC
+        pdsymbfact.c pzsymbfact.c get_perm_c_parmetis.c
+        superlu_dist_internal_complex.cpp
+        superlu_dist_internal_real.cpp )
+endif()
 
 
 if( PEXSI_ENABLE_FORTRAN )
@@ -103,9 +108,12 @@ else()
   set( BLAS_THREAD_LAYER "sequential" CACHE STRING "BLAS Thread Layer" FORCE )
 endif()
 
-# SuperLU Dist
-find_package( SuperLU_DIST REQUIRED )
-target_link_libraries( pexsi PUBLIC SuperLU::SuperLU_DIST )
+# SuperLU Dist (optional; native supernodal solver is built in)
+if( PEXSI_ENABLE_SUPERLU )
+  find_package( SuperLU_DIST REQUIRED )
+  target_link_libraries( pexsi PUBLIC SuperLU::SuperLU_DIST )
+  target_compile_definitions( pexsi PUBLIC WITH_SUPERLU_DIST )
+endif()
 
 # BLAS/LAPACK
 find_package( LAPACK REQUIRED COMPONENTS lp64 )

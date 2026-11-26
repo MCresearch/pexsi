@@ -55,7 +55,9 @@ such enhancements or derivative works thereof, in binary and source code form.
 #include	"pexsi/NumMat.hpp" 
 #include  "pexsi/sparse_matrix.hpp"
 
+#ifdef WITH_SUPERLU_DIST
 #include  "pexsi/superlu_dist_interf.hpp"
+#endif
 #include  "pexsi/mpi_interf.hpp"
 #include	"pexsi/utility.hpp"
 #include	"pexsi/blas.hpp"

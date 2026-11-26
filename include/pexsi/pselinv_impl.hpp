@@ -50,7 +50,9 @@ such enhancements or derivative works thereof, in binary and source code form.
 #include <limits>
 
 #include "pexsi/timer.h"
+#ifdef WITH_SUPERLU_DIST
 #include "pexsi/superlu_dist_interf.hpp"
+#endif
 
 #include "pexsi/flops.hpp"
 #include <omp.h>
@@ -188,6 +190,15 @@ namespace PEXSI{
           redToAboveTree_[i] = NULL;
         }
       }
+
+      redDTree2_.clear();
+      bcastLDataTree_.clear();
+      redLTree2_.clear();
+      snodeEtree_.clear();
+      snodeTreeOffset_.clear();
+      snodeBlkidxToTree_.clear();
+      snodeTreeToBlkidx_.clear();
+      syncPoints_.clear();
 
       //dump comm_profile info
 #if defined(COMM_PROFILE) || defined(COMM_PROFILE_BCAST)

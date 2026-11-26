@@ -56,8 +56,11 @@ such enhancements or derivative works thereof, in binary and source code form.
 #include "pexsi/utility.hpp"
 #include "pexsi/pole.hpp"
 #include "pexsi/mpi_interf.hpp"
+#ifdef WITH_SUPERLU_DIST
 #include "pexsi/SuperLUGrid.hpp"
 #include "pexsi/superlu_dist_interf.hpp"
+#endif
+#include "pexsi/native_solver.hpp"
 #include "pexsi/pselinv.hpp"
 #include	"pexsi/pselinv_unsym.hpp"
 //#include "pexsi/ngchol_interf.hpp"
@@ -95,9 +98,11 @@ private:
   const GridType*           gridPole_;          
   const GridType*           gridSelInv_;        // Inner layer communicator for SelInv
 
+#ifdef WITH_SUPERLU_DIST
   // Inner layer communicator for SuperLU factorization
   const SuperLUGrid<Real>*       gridSuperLUReal_;           
   const SuperLUGrid<Complex>*    gridSuperLUComplex_;           
+#endif
 
   // Used for performing "CopyPattern"
   DistSparseMatrix<Real>     PatternMat_;
@@ -130,11 +135,16 @@ private:
   DistSparseMatrix<Complex>     energyDensityComplexMat_;     // Energy density matrix for computing the Pulay force
 
 
+#ifdef WITH_SUPERLU_DIST
   // SuperLUMatrix and PMatrix structures These structures are saved
   // to avoid repetitive symbolic factorization process, and saved in
   // pointer form because of the constructors.
   SuperLUMatrix<Real>*       luRealMat_;
   SuperLUMatrix<Complex>*    luComplexMat_;
+#endif
+
+  NativeSolver<Real>*        nativeRealMat_;
+  NativeSolver<Complex>*     nativeComplexMat_;
 
 #ifdef WITH_SYMPACK
   symPACK::symPACKMatrix<Real>*      symPACKRealMat_;
@@ -159,7 +169,10 @@ private:
   Int outputFileIndex_;
 #endif
 
+#ifdef WITH_SUPERLU_DIST
   SuperLUOptions             luOpt_;
+#endif
+  NativeSolverOptions        nativeOpt_;
   FactorizationOptions       factOpt_;
   PSelInvOptions             selinvOpt_;
 
