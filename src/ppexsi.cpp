@@ -56,6 +56,69 @@ such enhancements or derivative works thereof, in binary and source code form.
 
 namespace PEXSI{
 
+namespace {
+
+inline bool UseNativeBackend(Int solver) {
+#ifdef WITH_SUPERLU_DIST
+  return solver == 2;
+#else
+  return solver == 0 || solver == 2;
+#endif
+}
+
+template <typename T>
+void RunNativeSymbolic(
+    NativeSolver<T>& solverObj,
+    const GridType* grid,
+    const NativeSolverOptions& opt,
+    const DistSparseMatrix<T>& matA,
+    SuperNodeType& super,
+    Int verbosity) {
+  Real timeSta, timeEnd;
+  solverObj.Setup(grid, opt);
+  GetTime(timeSta);
+  solverObj.SymbolicFactorize(matA, super);
+  GetTime(timeEnd);
+  if (verbosity >= 1) {
+    statusOFS
+      << "Time for native symbolic factorization is "
+      << timeEnd - timeSta << " [s]" << std::endl << std::endl;
+  }
+}
+
+template <typename T>
+void RunNativePopulate(
+    NativeSolver<T>& solverObj,
+    PMatrix<T>& PMloc,
+    Int verbosity) {
+  Real timeSta, timeEnd;
+  GetTime(timeSta);
+  solverObj.PopulatePMatrixStructure(PMloc);
+  GetTime(timeEnd);
+  if (verbosity >= 1) {
+    statusOFS
+      << "Time for populating PMatrix structure is "
+      << timeEnd - timeSta << " [s]" << std::endl << std::endl;
+  }
+}
+
+template <typename T>
+void RunNativeFactorize(
+    NativeSolver<T>& solverObj,
+    const DistSparseMatrix<T>& matA,
+    PMatrix<T>& PMloc,
+    Int verbosity) {
+  Real timeSta, timeEnd;
+  GetTime(timeSta);
+  solverObj.NumericalFactorize(matA, PMloc);
+  GetTime(timeEnd);
+  if (verbosity >= 1) {
+    statusOFS << "Time for total factorization is " << timeEnd - timeSta << " [s]" << std::endl;
+  }
+}
+
+} // namespace
+
 PPEXSIData::PPEXSIData    (
     MPI_Comm   comm,
     Int        numProcRow, 
@@ -77,10 +140,12 @@ PPEXSIData::PPEXSIData    (
   }
 
   gridPole_     = new GridType( comm, mpisize / npPerPole, npPerPole );
+#ifdef WITH_SUPERLU_DIST
   gridSuperLUReal_     = new SuperLUGrid<Real>( 
       gridPole_->rowComm, numProcRow, numProcCol );
   gridSuperLUComplex_  = new SuperLUGrid<Complex>( 
       gridPole_->rowComm, numProcRow, numProcCol );
+#endif
 
   gridSelInv_   = new GridType( gridPole_->rowComm, 
       numProcRow, numProcCol );
@@ -127,8 +192,12 @@ PPEXSIData::PPEXSIData    (
   isComplexUnsymmetricSymbolicFactorized_ = false;
 
   // Initialize the empty matrices
+#ifdef WITH_SUPERLU_DIST
   luRealMat_ = new SuperLUMatrix<Real>;
   luComplexMat_ = new SuperLUMatrix<Complex>;
+#endif
+  nativeRealMat_ = new NativeSolver<Real>;
+  nativeComplexMat_ = new NativeSolver<Complex>;
 
 #ifdef WITH_SYMPACK
   outputFileIndex_ = outputFileIndex;
@@ -162,12 +231,22 @@ PPEXSIData::PPEXSIData    (
 
 PPEXSIData::~PPEXSIData    (  )
 {
+#ifdef WITH_SUPERLU_DIST
   if( luRealMat_ != NULL ){
     delete luRealMat_;
   }
 
   if( luComplexMat_ != NULL ){
     delete luComplexMat_;
+  }
+#endif
+
+  if( nativeRealMat_ != NULL ){
+    delete nativeRealMat_;
+  }
+
+  if( nativeComplexMat_ != NULL ){
+    delete nativeComplexMat_;
   }
 
 
@@ -201,6 +280,7 @@ PPEXSIData::~PPEXSIData    (  )
   }
 
 
+#ifdef WITH_SUPERLU_DIST
   if( gridSuperLUReal_ != NULL ){
     delete gridSuperLUReal_;
   }
@@ -208,6 +288,7 @@ PPEXSIData::~PPEXSIData    (  )
   if( gridSuperLUComplex_ != NULL ){
     delete gridSuperLUComplex_;
   }
+#endif
 
   if( gridSelInv_ != NULL ){
     delete gridSelInv_;
@@ -835,7 +916,18 @@ PPEXSIData::SymbolicFactorizeRealSymmetricMatrix    (
     selinvOpt_.symmetricStorage = symmetricStorage;
     factOpt_.ColPerm = ColPerm;
 
-    switch (solver) {
+    if (UseNativeBackend(solver)) {
+      factOpt_.ColPerm = ColPerm;
+      nativeOpt_.ColPerm = ColPerm;
+      nativeOpt_.RowPerm = "NOROWPERM";
+      nativeOpt_.Symmetric = 1;
+      nativeOpt_.Transpose = 0;
+      DistSparseMatrix<Real> AMat;
+      CopyPattern( PatternMat_, AMat );
+      SetValue( AMat.nzvalLocal, D_ZERO );
+      RunNativeSymbolic( *nativeRealMat_, gridSelInv_, nativeOpt_, AMat, super, verbosity );
+    } else switch (solver) {
+#ifdef WITH_SUPERLU_DIST
       case 0:
         {
           // If we are using SuperLU
@@ -873,6 +965,7 @@ PPEXSIData::SymbolicFactorizeRealSymmetricMatrix    (
           luMat.SymbolicToSuperNode( super );
         }
         break;
+#endif
 #ifdef WITH_SYMPACK
       case 1:
         {
@@ -936,7 +1029,10 @@ PPEXSIData::SymbolicFactorizeRealSymmetricMatrix    (
     PMloc.Setup( gridSelInv_, &super , &selinvOpt_, &factOpt_ );
 
 
-    switch (solver) {
+    if (UseNativeBackend(solver)) {
+      RunNativePopulate( *nativeRealMat_, PMloc, verbosity );
+    } else switch (solver) {
+#ifdef WITH_SUPERLU_DIST
       case 0:
         {
           SuperLUMatrix<Real>&    luMat     = *luRealMat_;
@@ -950,6 +1046,7 @@ PPEXSIData::SymbolicFactorizeRealSymmetricMatrix    (
           }
         }
         break;
+#endif
 #ifdef WITH_SYMPACK
       case 1:
         {
@@ -989,7 +1086,8 @@ PPEXSIData::SymbolicFactorizeRealSymmetricMatrix    (
       statusOFS << "Number of nonzeros (L+U)       = " << nnz << std::endl;
     }
 
-    switch (solver) {
+    if (!UseNativeBackend(solver)) switch (solver) {
+#ifdef WITH_SUPERLU_DIST
       case 0:
         {
           SuperLUMatrix<Real>&    luMat     = *luRealMat_;
@@ -998,6 +1096,7 @@ PPEXSIData::SymbolicFactorizeRealSymmetricMatrix    (
           luMat.DestroyAOnly();
         }
         break;
+#endif
 #ifdef WITH_SYMPACK
       case 1:
         {
@@ -1058,7 +1157,26 @@ PPEXSIData::SymbolicFactorizeRealUnsymmetricMatrix    (
     factOpt_.RowPerm = RowPerm;
     factOpt_.Symmetric = 0;
 
-    switch(solver){
+    if (UseNativeBackend(solver)) {
+      nativeOpt_.ColPerm = ColPerm;
+      nativeOpt_.RowPerm = RowPerm;
+      nativeOpt_.Symmetric = 0;
+      nativeOpt_.Transpose = Transpose;
+      DistSparseMatrix<Real> AMat;
+      CopyPattern( PatternMat_, AMat );
+      if(nativeOpt_.RowPerm == "LargeDiag"){
+        if(AnzvalLocal != NULL){
+          blas::Copy( AMat.nnzLocal, AnzvalLocal, 1, AMat.nzvalLocal.Data(), 1 );
+        } else {
+          std::ostringstream msg;
+          msg  << std::endl
+            << "LargeDiag requires the non zero values to be provided." << std::endl;
+          ErrorHandling( msg.str().c_str() );
+        }
+      }
+      RunNativeSymbolic( *nativeRealMat_, gridSelInv_, nativeOpt_, AMat, super, verbosity );
+    } else switch(solver){
+#ifdef WITH_SUPERLU_DIST
       case 0:
         {
           SuperLUMatrix<Real>&    luMat     = *luRealMat_;
@@ -1112,6 +1230,7 @@ PPEXSIData::SymbolicFactorizeRealUnsymmetricMatrix    (
           luMat.SymbolicToSuperNode( super );
         }
         break;
+#endif
       default:
         ErrorHandling("Unsupported solver.");
         break;
@@ -1119,7 +1238,10 @@ PPEXSIData::SymbolicFactorizeRealUnsymmetricMatrix    (
 
     PMloc.Setup( gridSelInv_, &super , &selinvOpt_, &factOpt_ );
 
-    switch (solver) {
+    if (UseNativeBackend(solver)) {
+      RunNativePopulate( *nativeRealMat_, PMloc, verbosity );
+    } else switch (solver) {
+#ifdef WITH_SUPERLU_DIST
       case 0:
         {
           SuperLUMatrix<Real>&    luMat     = *luRealMat_;
@@ -1133,6 +1255,7 @@ PPEXSIData::SymbolicFactorizeRealUnsymmetricMatrix    (
           }
         }
         break;
+#endif
       default:
         ErrorHandling("Unsupported solver.");
         break;
@@ -1156,7 +1279,8 @@ PPEXSIData::SymbolicFactorizeRealUnsymmetricMatrix    (
       statusOFS << "Number of nonzeros (L+U)       = " << nnz << std::endl;
     }
 
-    switch (solver) {
+    if (!UseNativeBackend(solver)) switch (solver) {
+#ifdef WITH_SUPERLU_DIST
       case 0:
         {
           SuperLUMatrix<Real>&    luMat     = *luRealMat_;
@@ -1165,6 +1289,7 @@ PPEXSIData::SymbolicFactorizeRealUnsymmetricMatrix    (
           luMat.DestroyAOnly();
         }
         break;
+#endif
       default:
         ErrorHandling("Unsupported solver.");
         break;
@@ -1217,7 +1342,17 @@ PPEXSIData::SymbolicFactorizeComplexSymmetricMatrix    (
     selinvOpt_.maxPipelineDepth = -1;
     selinvOpt_.symmetricStorage = symmetricStorage;
 
-    switch (solver) {
+    if (UseNativeBackend(solver)) {
+      nativeOpt_.ColPerm = ColPerm;
+      nativeOpt_.RowPerm = "NOROWPERM";
+      nativeOpt_.Symmetric = 1;
+      nativeOpt_.Transpose = 0;
+      DistSparseMatrix<Complex> AMat;
+      CopyPattern( PatternMat_, AMat );
+      SetValue( AMat.nzvalLocal, Z_ZERO );
+      RunNativeSymbolic( *nativeComplexMat_, gridSelInv_, nativeOpt_, AMat, super, verbosity );
+    } else switch (solver) {
+#ifdef WITH_SUPERLU_DIST
       case 0:
         {
           SuperLUMatrix<Complex>&    luMat     = *luComplexMat_;
@@ -1254,6 +1389,7 @@ PPEXSIData::SymbolicFactorizeComplexSymmetricMatrix    (
 
         }
         break;
+#endif
 #ifdef WITH_SYMPACK
       case 1:
         {
@@ -1312,7 +1448,10 @@ PPEXSIData::SymbolicFactorizeComplexSymmetricMatrix    (
 
     PMloc.Setup( gridSelInv_, &super , &selinvOpt_, &factOpt_ );
 
-    switch(solver){
+    if (UseNativeBackend(solver)) {
+      RunNativePopulate( *nativeComplexMat_, PMloc, verbosity );
+    } else switch(solver){
+#ifdef WITH_SUPERLU_DIST
       case 0:
         {
           SuperLUMatrix<Complex>&    luMat     = *luComplexMat_;
@@ -1326,6 +1465,7 @@ PPEXSIData::SymbolicFactorizeComplexSymmetricMatrix    (
           }
         }
         break;
+#endif
 #ifdef WITH_SYMPACK
       case 1:
         {
@@ -1364,7 +1504,8 @@ PPEXSIData::SymbolicFactorizeComplexSymmetricMatrix    (
     }
 
 
-    switch (solver) {
+    if (!UseNativeBackend(solver)) switch (solver) {
+#ifdef WITH_SUPERLU_DIST
       case 0:
         {
           SuperLUMatrix<Complex>&    luMat     = *luComplexMat_;
@@ -1373,6 +1514,7 @@ PPEXSIData::SymbolicFactorizeComplexSymmetricMatrix    (
           luMat.DestroyAOnly();
         }
         break;
+#endif
 #ifdef WITH_SYMPACK
       case 1:
         {
@@ -1435,7 +1577,27 @@ PPEXSIData::SymbolicFactorizeComplexUnsymmetricMatrix    (
     factOpt_.RowPerm = RowPerm;
     factOpt_.Symmetric = 0;
 
-    switch(solver){
+    if (UseNativeBackend(solver)) {
+      nativeOpt_.ColPerm = ColPerm;
+      nativeOpt_.RowPerm = RowPerm;
+      nativeOpt_.Symmetric = 0;
+      nativeOpt_.Transpose = Transpose;
+      DistSparseMatrix<Complex> AMat;
+      CopyPattern( PatternMat_, AMat );
+      if(nativeOpt_.RowPerm == "LargeDiag"){
+        if(AnzvalLocal != NULL){
+          blas::Copy( 2*AMat.nnzLocal, AnzvalLocal, 1, 
+              reinterpret_cast<double*>(AMat.nzvalLocal.Data()), 1 );
+        } else {
+          std::ostringstream msg;
+          msg  << std::endl
+            << "LargeDiag requires the non zero values to be provided." << std::endl;
+          ErrorHandling( msg.str().c_str() );
+        }
+      }
+      RunNativeSymbolic( *nativeComplexMat_, gridSelInv_, nativeOpt_, AMat, super, verbosity );
+    } else switch(solver){
+#ifdef WITH_SUPERLU_DIST
       case 0:
         {
           SuperLUMatrix<Complex>&    luMat     = *luComplexMat_;
@@ -1487,6 +1649,7 @@ PPEXSIData::SymbolicFactorizeComplexUnsymmetricMatrix    (
           luMat.SymbolicToSuperNode( super );
         }
         break;
+#endif
       default:
         ErrorHandling("Unsupported solver.");
         break;
@@ -1498,7 +1661,10 @@ PPEXSIData::SymbolicFactorizeComplexUnsymmetricMatrix    (
 
 
 
-    switch(solver){
+    if (UseNativeBackend(solver)) {
+      RunNativePopulate( *nativeComplexMat_, PMloc, verbosity );
+    } else switch(solver){
+#ifdef WITH_SUPERLU_DIST
       case 0:
         {
           SuperLUMatrix<Complex>&    luMat     = *luComplexMat_;
@@ -1512,6 +1678,7 @@ PPEXSIData::SymbolicFactorizeComplexUnsymmetricMatrix    (
           }
         }
         break;
+#endif
       default:
         ErrorHandling("Unsupported solver.");
         break;
@@ -1537,7 +1704,8 @@ PPEXSIData::SymbolicFactorizeComplexUnsymmetricMatrix    (
       statusOFS << "Number of nonzeros (L+U)       = " << nnz << std::endl;
     }
 
-    switch (solver) {
+    if (!UseNativeBackend(solver)) switch (solver) {
+#ifdef WITH_SUPERLU_DIST
       case 0:
         {
           SuperLUMatrix<Complex>&    luMat     = *luComplexMat_;
@@ -1546,6 +1714,7 @@ PPEXSIData::SymbolicFactorizeComplexUnsymmetricMatrix    (
           luMat.DestroyAOnly();
         }
         break;
+#endif
       default:
         ErrorHandling("Unsupported solver.");
         break;
@@ -1601,7 +1770,11 @@ PPEXSIData::SelInvRealSymmetricMatrix(
     CopyPattern( PatternMat_, AMat );
     blas::Copy( AMat.nnzLocal, AnzvalLocal, 1, AMat.nzvalLocal.Data(), 1 );
 
-    switch (solver) {
+    if (UseNativeBackend(solver)) {
+      GetTime( timeTotalSelInvSta );
+      RunNativeFactorize( *nativeRealMat_, AMat, PMloc, verbosity );
+    } else switch (solver) {
+#ifdef WITH_SUPERLU_DIST
       case 0:
         {
           SuperLUMatrix<Real>&    luMat     = *luRealMat_;
@@ -1648,6 +1821,7 @@ PPEXSIData::SelInvRealSymmetricMatrix(
           luMat.LUstructToPMatrix( PMloc );
         }
         break;
+#endif
 #ifdef WITH_SYMPACK
       case 1:
         {
@@ -1774,7 +1948,11 @@ PPEXSIData::SelInvRealUnsymmetricMatrix(
     blas::Copy( AMat.nnzLocal, AnzvalLocal, 1, AMat.nzvalLocal.Data(), 1 );
 
     Real timeTotalSelInvSta, timeTotalSelInvEnd;
-    switch (solver) {
+    if (UseNativeBackend(solver)) {
+      GetTime( timeTotalSelInvSta );
+      RunNativeFactorize( *nativeRealMat_, AMat, PMloc, verbosity );
+    } else switch (solver) {
+#ifdef WITH_SUPERLU_DIST
       case 0:
         {
           SuperLUMatrix<Real>&    luMat     = *luRealMat_;
@@ -1822,6 +2000,7 @@ PPEXSIData::SelInvRealUnsymmetricMatrix(
           luMat.LUstructToPMatrix( PMloc );
         }
         break;
+#endif
       default:
         ErrorHandling("Unsupported solver.");
         break;
@@ -1901,7 +2080,11 @@ PPEXSIData::SelInvComplexSymmetricMatrix(
     blas::Copy( 2*AMat.nnzLocal, AnzvalLocal, 1, 
         reinterpret_cast<double*>(AMat.nzvalLocal.Data()), 1 );
 
-    switch (solver) {
+    if (UseNativeBackend(solver)) {
+      GetTime( timeTotalSelInvSta );
+      RunNativeFactorize( *nativeComplexMat_, AMat, PMloc, verbosity );
+    } else switch (solver) {
+#ifdef WITH_SUPERLU_DIST
       case 0:
         {
           SuperLUMatrix<Complex>&    luMat     = *luComplexMat_;
@@ -1948,6 +2131,7 @@ PPEXSIData::SelInvComplexSymmetricMatrix(
           luMat.LUstructToPMatrix( PMloc );
         }
         break;
+#endif
 #ifdef WITH_SYMPACK
       case 1:
         {
@@ -2077,7 +2261,11 @@ PPEXSIData::SelInvComplexUnsymmetricMatrix(
         reinterpret_cast<double*>(AMat.nzvalLocal.Data()), 1 );
 
     Real timeTotalSelInvSta, timeTotalSelInvEnd;
-    switch (solver) {
+    if (UseNativeBackend(solver)) {
+      GetTime( timeTotalSelInvSta );
+      RunNativeFactorize( *nativeComplexMat_, AMat, PMloc, verbosity );
+    } else switch (solver) {
+#ifdef WITH_SUPERLU_DIST
       case 0:
         {
           SuperLUMatrix<Complex>&    luMat     = *luComplexMat_;
@@ -2123,6 +2311,7 @@ PPEXSIData::SelInvComplexUnsymmetricMatrix(
           luMat.LUstructToPMatrix( PMloc );
         }
         break;
+#endif
       default:
         ErrorHandling("Unsupported solver.");
         break;
@@ -2195,7 +2384,9 @@ void PPEXSIData::CalculateNegativeInertiaReal(
   DistSparseMatrix<Real>&  HMat     = HRealMat_;
   DistSparseMatrix<Real>&  SMat     = SRealMat_;
   DistSparseMatrix<Real>& AMat      = shiftRealMat_;  // A = H - \lambda  S
+#ifdef WITH_SUPERLU_DIST
   SuperLUMatrix<Real>&    luMat     = *luRealMat_;
+#endif
   PMatrix<Real>&          PMloc     = *PMRealMat_;
 
   CopyPattern( PatternMat_, AMat );
@@ -2242,7 +2433,11 @@ void PPEXSIData::CalculateNegativeInertiaReal(
       // *********************************************************************
       // Factorization
       // *********************************************************************
-      switch(solver){
+      if (UseNativeBackend(solver)) {
+        GetTime( timeInertiaSta );
+        RunNativeFactorize( *nativeRealMat_, AMat, PMloc, verbosity );
+      } else switch(solver){
+#ifdef WITH_SUPERLU_DIST
         case 0:
           {
             // Important: the distribution in pzsymbfact is going to mess up the
@@ -2292,6 +2487,7 @@ void PPEXSIData::CalculateNegativeInertiaReal(
             luMat.LUstructToPMatrix( PMloc );
           }
           break;
+#endif
 #ifdef WITH_SYMPACK
         case 1:
           {
@@ -2402,7 +2598,9 @@ void PPEXSIData::CalculateNegativeInertiaComplex(
   DistSparseMatrix<Complex>&  HMat     = HComplexMat_;
   DistSparseMatrix<Complex>&  SMat     = SComplexMat_;
   DistSparseMatrix<Complex>&  AMat     = shiftComplexMat_;  // A = H - \lambda  S
+#ifdef WITH_SUPERLU_DIST
   SuperLUMatrix<Complex>&    luMat     = *luComplexMat_;
+#endif
   PMatrix<Complex>&          PMloc     = *PMComplexMat_;
 
   CopyPattern( PatternMat_, AMat );
@@ -2448,7 +2646,11 @@ void PPEXSIData::CalculateNegativeInertiaComplex(
       // *********************************************************************
       // Factorization
       // *********************************************************************
-      switch(solver){
+      if (UseNativeBackend(solver)) {
+        GetTime( timeInertiaSta );
+        RunNativeFactorize( *nativeComplexMat_, AMat, PMloc, verbosity );
+      } else switch(solver){
+#ifdef WITH_SUPERLU_DIST
         case 0:
           {
             // Important: the distribution in pzsymbfact is going to mess up the
@@ -2498,6 +2700,7 @@ void PPEXSIData::CalculateNegativeInertiaComplex(
             luMat.LUstructToPMatrix( PMloc );
           }
           break;
+#endif
 #ifdef WITH_SYMPACK
         case 1:
           {
@@ -2628,7 +2831,9 @@ void PPEXSIData::CalculateFermiOperatorReal(
   DistSparseMatrix<Complex>& AinvMat   = shiftInvComplexMat_;
 
   // The symbolic information should have already been there.
+#ifdef WITH_SUPERLU_DIST
   SuperLUMatrix<Complex>& luMat        = *luComplexMat_;
+#endif
   PMatrix<Complex>&       PMloc        = *PMComplexMat_;
 
   // 
@@ -2921,7 +3126,11 @@ void PPEXSIData::CalculateFermiOperatorReal(
         // *********************************************************************
         // Factorization
         // *********************************************************************
-        switch(solver){
+        if (UseNativeBackend(solver)) {
+          GetTime( timeTotalSelInvSta );
+          RunNativeFactorize( *nativeComplexMat_, AMat, PMloc, verbosity );
+        } else switch(solver){
+#ifdef WITH_SUPERLU_DIST
           case 0:
             {
               // Important: the distribution in pzsymbfact is going to mess up the
@@ -2971,6 +3180,7 @@ void PPEXSIData::CalculateFermiOperatorReal(
               luMat.LUstructToPMatrix( PMloc );
             }
             break;
+#endif
 #ifdef WITH_SYMPACK
           case 1:
             {
@@ -3355,7 +3565,9 @@ void PPEXSIData::CalculateFermiOperatorComplex(
   DistSparseMatrix<Complex>& AinvMat   = shiftInvComplexMat_;
 
   // The symbolic information should have already been there.
+#ifdef WITH_SUPERLU_DIST
   SuperLUMatrix<Complex>& luMat        = *luComplexMat_;
+#endif
   PMatrixUnsym<Complex>&  PMloc        = *PMComplexUnsymMat_;
 
   // 
@@ -3551,7 +3763,11 @@ void PPEXSIData::CalculateFermiOperatorComplex(
         // *********************************************************************
 
         Real timeTotalSelInvSta, timeTotalSelInvEnd;
-        switch (solver) {
+        if (UseNativeBackend(solver)) {
+          GetTime( timeTotalSelInvSta );
+          RunNativeFactorize( *nativeComplexMat_, AMat, PMloc, verbosity );
+        } else switch (solver) {
+#ifdef WITH_SUPERLU_DIST
           case 0:
             {
               // Important: the distribution in pzsymbfact is going to mess up the
@@ -3601,6 +3817,7 @@ void PPEXSIData::CalculateFermiOperatorComplex(
               luMat.LUstructToPMatrix( PMloc );
             }
             break;
+#endif
 #ifdef WITH_SYMPACK
           case 1:
             {
@@ -3967,8 +4184,9 @@ PPEXSIData::DFTDriver (
   std::string colPerm;
   switch (solver){
     case 0:
+    case 2:
       {
-        //Handle SuperLU ordering options
+        //Handle SuperLU / Native ordering options
         switch (ordering){
           case 0:
             colPerm = "PARMETIS";
@@ -4482,8 +4700,9 @@ PPEXSIData::DFTDriver2 (
   std::string colPerm;
   switch (solver){
     case 0:
+    case 2:
       {
-        //Handle SuperLU ordering options
+        //Handle SuperLU / Native ordering options
         switch (ordering){
           case 0:
             colPerm = "PARMETIS";
@@ -4932,7 +5151,9 @@ void PPEXSIData::CalculateFermiOperatorReal3(
   DistSparseMatrix<Complex>& AinvMat   = shiftInvComplexMat_;
 
   // The symbolic information should have already been there.
+#ifdef WITH_SUPERLU_DIST
   SuperLUMatrix<Complex>& luMat        = *luComplexMat_;
+#endif
   PMatrix<Complex>&       PMloc        = *PMComplexMat_;
 
   // 
@@ -5119,7 +5340,11 @@ void PPEXSIData::CalculateFermiOperatorReal3(
         // Factorization
         // *********************************************************************
         Real timeTotalSelInvSta, timeTotalSelInvEnd;
-        switch (solver) {
+        if (UseNativeBackend(solver)) {
+          GetTime( timeTotalSelInvSta );
+          RunNativeFactorize( *nativeComplexMat_, AMat, PMloc, verbosity );
+        } else switch (solver) {
+#ifdef WITH_SUPERLU_DIST
           case 0:
             {
               // Important: the distribution in pzsymbfact is going to mess up the
@@ -5169,6 +5394,7 @@ void PPEXSIData::CalculateFermiOperatorReal3(
               luMat.LUstructToPMatrix( PMloc );
             }
             break;
+#endif
 #ifdef WITH_SYMPACK
           case 1:
             {
@@ -5478,7 +5704,9 @@ void PPEXSIData::CalculateEDMCorrectionReal(
   DistSparseMatrix<Complex>& AinvMat   = shiftInvComplexMat_;
 
   // The symbolic information should have already been there.
+#ifdef WITH_SUPERLU_DIST
   SuperLUMatrix<Complex>& luMat        = *luComplexMat_;
+#endif
   PMatrix<Complex>&       PMloc        = *PMComplexMat_;
 
   bool isFreeEnergyDensityMatrix = true;
@@ -5529,7 +5757,11 @@ void PPEXSIData::CalculateEDMCorrectionReal(
     Real timeTotalSelInvSta, timeTotalSelInvEnd;
 
 
-    switch (solver) {
+    if (UseNativeBackend(solver)) {
+      GetTime( timeTotalSelInvSta );
+      RunNativeFactorize( *nativeComplexMat_, AMat, PMloc, verbosity );
+    } else switch (solver) {
+#ifdef WITH_SUPERLU_DIST
       case 0:
         {
 
@@ -5581,6 +5813,7 @@ void PPEXSIData::CalculateEDMCorrectionReal(
 
         }
         break;
+#endif
 #ifdef WITH_SYMPACK
       case 1:
         {
@@ -5751,7 +5984,9 @@ void PPEXSIData::CalculateEDMCorrectionComplex(
   DistSparseMatrix<Complex>& AMat      = shiftComplexMat_;
   DistSparseMatrix<Complex>& AinvMat   = shiftInvComplexMat_;
   // The symbolic information should have already been there.
+#ifdef WITH_SUPERLU_DIST
   SuperLUMatrix<Complex>& luMat        = *luComplexMat_;
+#endif
   PMatrixUnsym<Complex>&  PMloc        = *PMComplexUnsymMat_;
 
   // calculate EDM
@@ -5795,7 +6030,11 @@ void PPEXSIData::CalculateEDMCorrectionComplex(
     }
 
     Real timeTotalSelInvSta, timeTotalSelInvEnd;
-    switch (solver) {
+    if (UseNativeBackend(solver)) {
+      GetTime( timeTotalSelInvSta );
+      RunNativeFactorize( *nativeComplexMat_, AMat, PMloc, verbosity );
+    } else switch (solver) {
+#ifdef WITH_SUPERLU_DIST
       case 0:
         {
           if( verbosity >= 2 ){
@@ -5843,6 +6082,7 @@ void PPEXSIData::CalculateEDMCorrectionComplex(
           luMat.LUstructToPMatrix( PMloc );
         }
         break;
+#endif
       default:
         ErrorHandling("Unsupported solver.");
         break;

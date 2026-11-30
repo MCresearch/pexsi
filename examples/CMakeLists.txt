@@ -68,8 +68,10 @@ add_pexsi_example_exe( run_fermi         .cpp )
 add_pexsi_example_exe( run_fermi_complex .cpp )
 #add_pexsi_example_exe( run_ksdft         .cpp )
 #add_pexsi_example_exe( run_inertia       .cpp )
-add_pexsi_example_exe( run_pselinv       .cpp )
-add_pexsi_example_exe( run_pselinv_unsym .cpp )
+if( PEXSI_ENABLE_SUPERLU )
+  add_pexsi_example_exe( run_pselinv       .cpp )
+  add_pexsi_example_exe( run_pselinv_unsym .cpp )
+endif()
 
 file( 
   COPY
